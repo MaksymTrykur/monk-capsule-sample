@@ -109,11 +109,14 @@ jobs:
                   --arg branch "$branch" \
                   --arg source "schedule" \
                   '{ref:$ref,inputs:{action:$action,branch:$branch,source:$source}}')
-                curl -s -X POST "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/dynenv.yml/dispatches" \
+                dispatch_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/dynenv.yml/dispatches" \
                   -H "Authorization: Bearer $GITHUB_TOKEN" \
                   -H "Accept: application/vnd.github+json" \
                   -H "Content-Type: application/json" \
-                  -d "$dispatch_payload" > /dev/null
+                  -d "$dispatch_payload")
+                if [ "$dispatch_code" != "204" ]; then
+                  echo "::warning::GitHub refused to start $action for $branch (HTTP $dispatch_code); it will be tried again next hour."
+                fi
               done
 
       - name: Destroy capsules whose branch was deleted
@@ -622,17 +625,28 @@ jobs:
               -H "Accept: application/vnd.github+json" > /dev/null 2>&1 || true
           done
           if [ "$CAPSULE_DELETE_RECORDS" = "true" ]; then
-            echo "Cleaning up GitHub environment $ENV_NAME..."
-            curl -sS -X DELETE \
+            # Deleting an environment needs repository admin, which github.token never has: it takes
+            # MONK_CAPSULE_GITHUB_TOKEN when stored, and otherwise says the environment stays.
+            TOKEN="${GITHUB_ADMIN_TOKEN:-$GITHUB_TOKEN}"
+            CODE=$(curl -sS -o /tmp/gh_env_delete.json -w "%{http_code}" -X DELETE \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/$ENV_NAME" \
-              -H "Authorization: token $GITHUB_TOKEN" \
-              -H "Accept: application/vnd.github+json" > /dev/null 2>&1 || true
-            echo "GitHub environment $ENV_NAME cleaned up"
+              -H "Authorization: token $TOKEN" \
+              -H "Accept: application/vnd.github+json") || CODE=000
+            case "$CODE" in
+              2??) echo "Deleted GitHub environment $ENV_NAME." ;;
+              404) echo "GitHub environment $ENV_NAME does not exist, nothing to delete." ;;
+              *)
+                echo "::warning title=GitHub environment left in place::Could not delete GitHub environment $ENV_NAME (HTTP $CODE), so it and any secrets set on it remain. Deleting an environment needs repository admin: store a token that has it as the MONK_CAPSULE_GITHUB_TOKEN secret, or delete the environment by hand."
+                head -c 300 /tmp/gh_env_delete.json 2>/dev/null || true
+                echo
+                ;;
+            esac
           else
             echo "Keeping GitHub environment $ENV_NAME for future reprovision."
           fi
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ADMIN_TOKEN: ${{ secrets.MONK_CAPSULE_GITHUB_TOKEN }}
           ENVIRONMENT_NAME: ${{ needs.resolve-context.outputs.environment_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           CAPSULE_DELETE_RECORDS: ${{ needs.resolve-context.outputs.action == 'destroy' && 'true' || 'false' }}
