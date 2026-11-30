@@ -362,7 +362,7 @@ jobs:
           cloud-credentials: |
             DO_API_TOKEN=${{ secrets.DO_API_TOKEN }}
           workload-secrets: |
-            greeting=${{ secrets.GREETING }}
+            {"greeting": ${{ toJSON(secrets.GREETING) }} }
         env:
           GITHUB_ENVIRONMENT: capsule-${{ needs.resolve-context.outputs.environment_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -480,6 +480,8 @@ jobs:
           branch-tag: ${{ needs.resolve-context.outputs.branch_tag }}
           capsule-mode: cloud
           peer-pool-tag: "capsule-pool"
+          workload-secrets: |
+            {"greeting": ${{ toJSON(secrets.GREETING) }} }
       - name: Update capsule metadata (success)
         if: ${{ success() }}
         run: |
@@ -596,7 +598,7 @@ jobs:
           delete-records: ${{ needs.resolve-context.outputs.action == 'destroy' && 'true' || 'false' }}
           cluster-name: ${{ needs.resolve-context.outputs.cluster_name }}
           workload-secrets: |
-            greeting=${{ secrets.GREETING }}
+            {"greeting": ${{ toJSON(secrets.GREETING) }} }
       - name: Deactivate GitHub Deployment
         if: ${{ always() && env.ACT != 'true' }}
         continue-on-error: true
